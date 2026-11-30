@@ -48,15 +48,15 @@ Similar to sig0namectl, a SIG(0) KEY Resource Record (RR) is used as a secure DN
 
 ## ⛭ Build
 
-To build the golang proxy server `sig0lease`, 
+To build the golang proxy server `sig0lease` into `bin/<os>/` (`<os>` is `linux` or `darwin`),
 
 ```
-make sig0lease
+make build
 ```
 
-To build the sig0lease client 'sig0client',
+To build the clients `sig0lease-client` (RFC 9664), `sig0lease-srp-client` (RFC 9665) and `sig0lease-agent` into the same directory,
 ```
-make sig0client
+make build-client
 ```
 
 ## 💾 Install
