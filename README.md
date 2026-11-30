@@ -156,6 +156,13 @@ Copyleft (ɔ) 2022 Adam Burns, [free2air limited](https://free2air.net) & the [D
 
 Designed, written and maintained by Adam Burns.
 
+sig0lease was developed from June to November 2026 with funding from the German Federal Ministry of Research, Technology and Space (BMFTR) through Class 02 of the [Prototype Fund](https://prototypefund.de).
+
+<p>
+  <img src="docs/images/BMFTR_en_Web_RGB_gef_durch.png" alt="With funding from the Federal Ministry of Research, Technology and Space" height="150">
+  <img src="docs/images/Prototype_Fund_Banner_Hell_EN.png" alt="Supported by the Prototype Fund" height="150">
+</p>
+
 **[🔝 back to top](#toc)**
 
 ***
