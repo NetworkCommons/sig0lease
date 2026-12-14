@@ -110,9 +110,9 @@ footer.bg-black {
 #funder-footer div.funder-logos {
 	display: inline;
 }
+/* as tall as the BMFTR logo: 20rem * 568/851 * 2362/1020 */
 #funder-footer img.prototype-logo {
-	filter: invert(100%);
-	width: 40rem;
+	width: 31rem;
 	vertical-align: center;
 }
 #funder-footer img.mbftr-logo {
