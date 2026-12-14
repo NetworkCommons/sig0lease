@@ -152,9 +152,9 @@ autonumber
 
 ## 😍 Acknowledgements
 
-Copyleft (ɔ) 2022 Adam Burns, [free2air limited](https://free2air.net) & the [Dyne.org](https://www.dyne.org) foundation, Amsterdam
+Copyright (C) 2026 Burns, Jud, Bocconi GbR (Adam Burns, Mathias Jud, Stefano Bocconi)
 
-Designed, written and maintained by Adam Burns.
+The key loading in `pkg/keyrec` is adapted from [sig0namectl](https://github.com/NetworkCommons/sig0namectl): Copyleft (ɔ) 2022 Adam Burns, [free2air limited](https://free2air.net) & the [Dyne.org](https://www.dyne.org) foundation, Amsterdam
 
 sig0lease was developed from June to November 2026 with funding from the German Federal Ministry of Research, Technology and Space (BMFTR) through Class 02 of the [Prototype Fund](https://prototypefund.de).
 
@@ -186,8 +186,8 @@ sig0lease was developed from June to November 2026 with funding from the German 
 
 ***
 ## 💼 License
-    sig0lease - 
-    Copyright (c) 2023 Adam Burns, free2air limited
+    sig0lease - sustainable dynamic DNS Service Discovery
+    Copyright (C) 2026 Burns, Jud, Bocconi GbR (Adam Burns, Mathias Jud, Stefano Bocconi)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU Affero General Public License as
