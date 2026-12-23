@@ -48,15 +48,15 @@ Similar to sig0namectl, a SIG(0) KEY Resource Record (RR) is used as a secure DN
 
 ## ⛭ Build
 
-To build the golang proxy server `sig0lease`, 
+To build the golang proxy server `sig0lease` into `bin/<os>/` (`<os>` is `linux` or `darwin`),
 
 ```
-make sig0lease
+make build
 ```
 
-To build the sig0lease client 'sig0client',
+To build the clients `sig0lease-client` (RFC 9664), `sig0lease-srp-client` (RFC 9665) and `sig0lease-agent` into the same directory,
 ```
-make sig0client
+make build-client
 ```
 
 ## 💾 Install
@@ -152,9 +152,16 @@ autonumber
 
 ## 😍 Acknowledgements
 
-Copyleft (ɔ) 2022 Adam Burns, [free2air limited](https://free2air.net) & the [Dyne.org](https://www.dyne.org) foundation, Amsterdam
+Copyright (C) 2026 Burns, Jud, Bocconi GbR (Adam Burns, Mathias Jud, Stefano Bocconi)
 
-Designed, written and maintained by Adam Burns.
+The key loading in `pkg/keyrec` is adapted from [sig0namectl](https://github.com/NetworkCommons/sig0namectl): Copyleft (ɔ) 2022 Adam Burns, [free2air limited](https://free2air.net) & the [Dyne.org](https://www.dyne.org) foundation, Amsterdam
+
+sig0lease was developed from June to November 2026 with funding from the German Federal Ministry of Research, Technology and Space (BMFTR) through Class 02 of the [Prototype Fund](https://prototypefund.de).
+
+<p>
+  <img src="docs/images/BMFTR_en_Web_RGB_gef_durch.png" alt="With funding from the Federal Ministry of Research, Technology and Space" height="150">
+  <img src="docs/images/Prototype_Fund_Banner_Hell_EN.png" alt="Supported by the Prototype Fund" height="150">
+</p>
 
 **[🔝 back to top](#toc)**
 
@@ -179,8 +186,8 @@ Designed, written and maintained by Adam Burns.
 
 ***
 ## 💼 License
-    sig0lease - 
-    Copyright (c) 2023 Adam Burns, free2air limited
+    sig0lease - sustainable dynamic DNS Service Discovery
+    Copyright (C) 2026 Burns, Jud, Bocconi GbR (Adam Burns, Mathias Jud, Stefano Bocconi)
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU Affero General Public License as
