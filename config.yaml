@@ -135,7 +135,7 @@ handlers:
   #                                 deployment choice. docs/dns-sd-records.md lists the
   #                                 discovery records and where each belongs.
   srp_handler:
-    upstream_zone: "srp.dev.zenr.io."
+    upstream_zone: "dev.zenr.io."
     # Optional static "host:port" of the authoritative server, as for handlers.update below.
     # upstream: "127.0.0.1:53"
     keystore_dir: "./keystore/server"
