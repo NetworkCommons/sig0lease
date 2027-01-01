@@ -184,7 +184,7 @@ func (h *SRPHandler) Handle(ctx context.Context, w dns.ResponseWriter, r *dns.Ms
 		return NewNotRelevantResult(fmt.Sprintf("host %s not in zone %s, which this handler serves", cu.Host.Name, h.upstreamZone))
 	}
 	// From here on the request is this handler's, and everything below needs the upstream.
-	requireUpstream(h.Name(), h.upstreamCoordinator != nil, h.upstreamKeyRecord != nil)
+	requireUpstream(h.Name(), h.upstreamCoordinator != nil, h.hasUpstreamAuth())
 
 	h.logger.Infof("SRP UPDATE for zone %s: host=%s instances=%d discovery=%d",
 		h.upstreamZone, cu.Host.Name, len(cu.Instances), len(cu.Discovery))
