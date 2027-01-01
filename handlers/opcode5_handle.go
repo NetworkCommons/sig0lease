@@ -31,7 +31,7 @@ func (h *UpdateHandler) Handle(ctx context.Context, w dns.ResponseWriter, r *dns
 
 	h.logger.Debugf("UPDATE-LEASE EDNS option present, processing as sig0lease packet")
 	// From here on the request is this handler's, and everything below needs the upstream.
-	requireUpstream(h.Name(), h.upstreamCoordinator != nil, h.upstreamKeyRecord != nil)
+	requireUpstream(h.Name(), h.upstreamCoordinator != nil, h.hasUpstreamAuth())
 
 	if res := refuseDottedLabels(r); res != nil {
 		h.logger.Debugf("Refusing UPDATE: %v", res.Error)

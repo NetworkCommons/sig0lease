@@ -27,10 +27,12 @@ type leaseHandler[C zoneCoordinator] struct {
 	// names are theirs, not this handler's (SeparateZones, refuseNamesNotServed).
 	deeperZones []servedZone
 	keystoreDir string
-	// upstreamKeyRecord is the proxy's own SIG(0) key for upstreamZone, which signs every
-	// UPDATE the handler sends (upstreamTarget.send). setup loads it once: a rotated key on
+	// upstreamKeyRecord is the proxy's own SIG(0) key for upstreamZone, or upstreamTSIG its
+	// RFC 8945 TSIG key when the authoritative server authenticates dynamic updates with TSIG
+	// instead of SIG(0) (upstreamTarget.send). setup loads one of them once: a rotated key on
 	// disk needs a restart.
 	upstreamKeyRecord   *keyrec.LoadedKey
+	upstreamTSIG        *updatecore.TSIGKey
 	upstreamCoordinator C
 	LeasePolicy         LeasePolicy
 	recordTTL           uint32 // TTL of every record this handler writes upstream (parseRecordTTL)
@@ -65,7 +67,7 @@ func (b *leaseHandler[C]) answerQuery(ctx context.Context, r *dns.Msg) *HandlerR
 	if err := b.notServed(name); err != nil {
 		return NewNotRelevantResult(err.Error())
 	}
-	requireUpstream(b.Name(), any(b.upstreamCoordinator) != nil, b.upstreamKeyRecord != nil)
+	requireUpstream(b.Name(), any(b.upstreamCoordinator) != nil, b.hasUpstreamAuth())
 	resp, err := b.upstreamCoordinator.QueryAuthoritative(ctx, b.upstreamZone, r.Copy(), "query for "+name)
 	if err != nil {
 		reply := makeErrorResponse(r, dns.RcodeServerFailure, dns.ExtendedErrorNoReachableAuthority, err.Error())
@@ -202,9 +204,20 @@ func refuseOutsideZoneSection(r *dns.Msg) *HandlerResult {
 	return nil
 }
 
+func (b *leaseHandler[C]) hasUpstreamAuth() bool {
+	return b.upstreamKeyRecord != nil || b.upstreamTSIG != nil
+}
+
 // upstream is where this handler's UPDATEs go and what signs them.
 func (b *leaseHandler[C]) upstream() upstreamTarget {
-	return upstreamTarget{handler: b.Name(), coordinator: b.upstreamCoordinator, signingKey: b.upstreamKeyRecord, zone: b.upstreamZone, logger: b.logger}
+	return upstreamTarget{
+		handler:     b.Name(),
+		coordinator: b.upstreamCoordinator,
+		signingKey:  b.upstreamKeyRecord,
+		tsigKey:     b.upstreamTSIG,
+		zone:        b.upstreamZone,
+		logger:      b.logger,
+	}
 }
 
 // setup reads the configuration both UPDATE handlers take the same way. Each handler's Setup
@@ -217,7 +230,10 @@ func (b *leaseHandler[C]) upstream() upstreamTarget {
 //   - "keystore_dir": directory holding this proxy's own SIG(0) signing keys. The key for
 //     upstream_zone, or for a zone above it, is loaded here
 //     (updatecore.FindAuthorizedProxyKey), so a missing key fails Setup instead of the
-//     first request. [REQUIRED]
+//     first request. [REQUIRED unless "tsig" is set; mutually exclusive with "tsig"]
+//   - "tsig": RFC 8945 TSIG key map (name, secret or secret_file, optional algorithm and
+//     fudge_sec) for authenticating upstream UPDATEs when the authoritative server uses TSIG
+//     instead of SIG(0) (parseTSIGConfig). [OPTIONAL; mutually exclusive with "keystore_dir"]
 //   - "upstream": a static "host:port" for the authoritative server of upstream_zone and
 //     every name below it, in place of SOA discovery; anything but a "host:port" string is
 //     a Setup error (see buildCoordinatorFromConfig). [OPTIONAL]
@@ -252,24 +268,48 @@ func (b *leaseHandler[C]) setup(cfg map[string]any) error {
 	b.upstreamZone = zone
 	b.logger.Debugf("%s upstream zone: %s", b.Name(), zone)
 
-	keystoreDir, ok := cfg["keystore_dir"].(string)
-	if !ok || keystoreDir == "" {
-		return fmt.Errorf("keystore_dir is required in config")
+	var keystoreDir string
+	if rawKS, present := cfg["keystore_dir"]; present && rawKS != nil {
+		s, ok := rawKS.(string)
+		if !ok {
+			return fmt.Errorf(`"keystore_dir" must be a string, got %T`, rawKS)
+		}
+		keystoreDir = strings.TrimSpace(s)
 	}
-	b.keystoreDir = keystoreDir
-	b.logger.Debugf("Using keystore directory: %s", keystoreDir)
+	rawTSIG, tsigPresent := cfg["tsig"]
+	tsigPresent = tsigPresent && rawTSIG != nil
 
-	upstreamKey, matchedZone, err := updatecore.FindAuthorizedProxyKey(b.keystoreDir, b.upstreamZone, b.logger)
-	if err != nil {
-		return fmt.Errorf("failed to resolve upstream signing key for zone %s: %w", b.upstreamZone, err)
+	switch {
+	case keystoreDir != "" && tsigPresent:
+		return fmt.Errorf(`"keystore_dir" and "tsig" are mutually exclusive, got both`)
+	case tsigPresent:
+		tsigKey, err := parseTSIGConfig(rawTSIG)
+		if err != nil {
+			return err
+		}
+		b.keystoreDir = ""
+		b.upstreamKeyRecord = nil
+		b.upstreamTSIG = tsigKey
+		b.logger.Debugf("Configured upstream TSIG key %s (algorithm %s) for zone %s", tsigKey.Name, tsigKey.Algorithm, b.upstreamZone)
+	case keystoreDir != "":
+		b.keystoreDir = keystoreDir
+		b.logger.Debugf("Using keystore directory: %s", keystoreDir)
+		upstreamKey, matchedZone, err := updatecore.FindAuthorizedProxyKey(b.keystoreDir, b.upstreamZone, b.logger)
+		if err != nil {
+			return fmt.Errorf("failed to resolve upstream signing key for zone %s: %w", b.upstreamZone, err)
+		}
+		b.upstreamTSIG = nil
+		b.upstreamKeyRecord = upstreamKey
+		b.logger.Debugf("Loaded upstream key for configured zone %s from key zone %s: %s", b.upstreamZone, matchedZone, upstreamKey)
+	default:
+		return fmt.Errorf("keystore_dir or tsig is required in config")
 	}
-	b.upstreamKeyRecord = upstreamKey
-	b.logger.Debugf("Loaded upstream key for configured zone %s from key zone %s: %s", b.upstreamZone, matchedZone, upstreamKey)
 
 	coordinator, err := buildCoordinatorFromConfig(cfg, b.upstreamZone, b.logger)
 	if err != nil {
 		return err
 	}
+	coordinator.SetTSIG(b.upstreamTSIG)
 	b.upstreamCoordinator = any(coordinator).(C)
 
 	if raw, ok := cfg["lease_policy"]; ok {

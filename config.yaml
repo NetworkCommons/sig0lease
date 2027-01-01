@@ -138,6 +138,7 @@ handlers:
     upstream_zone: "dev.zenr.io."
     # Optional static "host:port" of the authoritative server, as for handlers.update below.
     # upstream: "127.0.0.1:53"
+    # Or tsig: (mutually exclusive with keystore_dir); see handlers.update below.
     keystore_dir: "./keystore/server"
     rewrite_default_service_arpa: true
     # mDNSResponder's srp-client sends SRP over UDP only (docs/srp-live-demo.md).
@@ -182,7 +183,13 @@ handlers:
     # other than 53, as in tests/test_update.sh's local mode.
     # upstream: "127.0.0.1:53"
 
-    # Keystore directory containing DNSSEC keys in sig0namectl format
+    # Keystore directory containing DNSSEC keys in sig0namectl format (for upstream SIG(0)).
+    # When the authoritative server authenticates dynamic updates with RFC 8945 TSIG instead
+    # of SIG(0), omit keystore_dir and configure tsig: (mutually exclusive with keystore_dir):
+    # tsig:
+    #   name: "sig0lease-update.example."
+    #   algorithm: "hmac-sha256"           # optional, default "hmac-sha256"
+    #   secret_file: "./keystore/tsig.b64" # base64 secret file (or inline "secret:")
     keystore_dir: "./keystore/server"
 
     # Optional Lease rewrite policy applied before forwarding UPDATE to upstream.

@@ -4,7 +4,9 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -187,8 +189,8 @@ func asDeletes[RR dns.RR](rrs ...RR) []dns.RR {
 	return deletes
 }
 
-// requireUpstream panics unless the named handler has both its upstream coordinator and the
-// proxy's own SIG(0) signing key. Setup refuses to produce a handler without either, and
+// requireUpstream panics unless the named handler has both its upstream coordinator and
+// upstream signing credentials (a SIG(0) key from keystore_dir, or a TSIG key). Setup refuses to produce a handler without either, and
 // cmd/sig0lease exits when Setup fails, so getting here without them means a handler was
 // built some other way -- a programming error. The proxy has no function without an
 // upstream it can sign for, so it fails outright rather than logging, retrying, or skipping
@@ -222,14 +224,20 @@ type zoneCoordinator interface {
 }
 
 // upstreamTarget is where one handler's UPDATEs go and what signs them: its coordinator, the
-// proxy's signing key that Setup loaded once (a rotated key on disk needs a restart), and the
-// handler's configured upstream zone. leaseHandler.upstream builds one from the handler's fields.
+// proxy's SIG(0) signing key or RFC 8945 TSIG key that Setup loaded once (a rotated key on
+// disk needs a restart), and the handler's configured upstream zone. leaseHandler.upstream
+// builds one from the handler's fields.
 type upstreamTarget struct {
 	handler     string
 	coordinator upstreamClient
 	signingKey  *keyrec.LoadedKey
+	tsigKey     *updatecore.TSIGKey
 	zone        string
 	logger      *logging.Logger
+}
+
+func (t upstreamTarget) hasAuth() bool {
+	return t.signingKey != nil || t.tsigKey != nil
 }
 
 // send sends one UPDATE of prereqs and records to the authoritative server and reads its
@@ -242,13 +250,18 @@ type upstreamTarget struct {
 // tells rejections apart (SRP's FCFS prerequisites). A handler without its coordinator or
 // signing key is a programming error (requireUpstream panics).
 func (t upstreamTarget) send(ctx context.Context, prereqs, records []dns.RR) (*dns.Msg, error) {
-	requireUpstream(t.handler, t.coordinator != nil, t.signingKey != nil)
+	requireUpstream(t.handler, t.coordinator != nil, t.hasAuth())
 	zone, err := t.coordinator.ResolveAuthoritativeZone(ctx, t.zone)
 	if err != nil {
 		return nil, fmt.Errorf("upstream zone resolution failed: %w", err)
 	}
 	t.logger.Debugf("Resolved effective upstream zone: configured=%s effective=%s", t.zone, zone)
-	msg, err := updatecore.BuildAndSign(zone, prereqs, records, t.signingKey)
+	var msg *dns.Msg
+	if t.tsigKey != nil {
+		msg, err = updatecore.BuildAndSignTSIG(zone, prereqs, records, t.tsigKey)
+	} else {
+		msg, err = updatecore.BuildAndSign(zone, prereqs, records, t.signingKey)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("building the upstream UPDATE: %w", err)
 	}
@@ -437,4 +450,86 @@ func LeaseSnapshotPath(cfg map[string]any) (string, error) {
 		return "", err
 	}
 	return storage.path, nil
+}
+
+// parseTSIGConfig reads a handler's "tsig" config map for authenticating upstream
+// authoritative UPDATEs with RFC 8945 TSIG instead of SIG(0). Unknown fields, missing or
+// empty names, unsupported algorithms, or invalid/ambiguous secrets fail Setup immediately.
+func parseTSIGConfig(raw any) (*updatecore.TSIGKey, error) {
+	cfg, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf(`"tsig" must be a map, got %T`, raw)
+	}
+	for k := range cfg {
+		switch k {
+		case "name", "algorithm", "secret", "secret_file", "fudge_sec":
+		default:
+			return nil, fmt.Errorf("tsig: unrecognized option %q (known: name, algorithm, secret, secret_file, fudge_sec)", k)
+		}
+	}
+
+	name, ok := cfg["name"].(string)
+	if !ok || strings.TrimSpace(name) == "" {
+		return nil, fmt.Errorf(`tsig: "name" is required and must be a non-empty string`)
+	}
+
+	var alg string
+	if rawAlg, present := cfg["algorithm"]; present && rawAlg != nil {
+		s, ok := rawAlg.(string)
+		if !ok {
+			return nil, fmt.Errorf(`tsig: "algorithm" must be a string, got %T`, rawAlg)
+		}
+		alg = s
+	}
+
+	var secretB64 string
+	hasInlineSecret := false
+	if rawSec, present := cfg["secret"]; present && rawSec != nil {
+		s, ok := rawSec.(string)
+		if !ok {
+			return nil, fmt.Errorf(`tsig: "secret" must be a base64 string, got %T`, rawSec)
+		}
+		if strings.TrimSpace(s) != "" {
+			secretB64 = s
+			hasInlineSecret = true
+		}
+	}
+
+	hasFileSecret := false
+	if rawPath, present := cfg["secret_file"]; present && rawPath != nil {
+		p, ok := rawPath.(string)
+		if !ok {
+			return nil, fmt.Errorf(`tsig: "secret_file" must be a file path string, got %T`, rawPath)
+		}
+		p = strings.TrimSpace(p)
+		if p != "" {
+			hasFileSecret = true
+			if hasInlineSecret {
+				return nil, fmt.Errorf(`tsig: "secret" and "secret_file" are mutually exclusive, got both`)
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return nil, fmt.Errorf("tsig: read secret_file %q: %w", p, err)
+			}
+			secretB64 = string(data)
+		}
+	}
+	if !hasInlineSecret && !hasFileSecret {
+		return nil, fmt.Errorf(`tsig: either "secret" or "secret_file" is required`)
+	}
+
+	var fudge uint16
+	if rawFudge, present := cfg["fudge_sec"]; present && rawFudge != nil {
+		v, ok := toUint32(rawFudge)
+		if !ok || v == 0 || v > math.MaxUint16 {
+			return nil, fmt.Errorf(`tsig: "fudge_sec" must be an integer between 1 and %d`, math.MaxUint16)
+		}
+		fudge = uint16(v)
+	}
+
+	key, err := updatecore.NewTSIGKey(name, alg, secretB64, fudge)
+	if err != nil {
+		return nil, fmt.Errorf("tsig: %w", err)
+	}
+	return key, nil
 }

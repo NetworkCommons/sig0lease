@@ -4,7 +4,9 @@
 package updatecore
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -38,6 +40,14 @@ type Coordinator struct {
 	now   func() time.Time
 	// static, when set, replaces discovery for its zone and every name below it.
 	static *StaticUpstream
+	// tsig, when set, verifies RFC 8945 TSIG responses on SendUpdate.
+	tsig *TSIGKey
+}
+
+// SetTSIG configures the Coordinator to require and verify RFC 8945 TSIG on every
+// SendUpdate exchange using key.
+func (c *Coordinator) SetTSIG(key *TSIGKey) {
+	c.tsig = key
 }
 
 // StaticUpstream is a configured authoritative server for one zone: for Zone and every
@@ -216,19 +226,68 @@ func (c *Coordinator) SendUpdate(ctx context.Context, upstreamZone string, updat
 	}
 	defer release()
 
-	resp, udpErr := dns.Exchange(ctx, updateMsg, "udp", soaServer)
+	var reqMAC string
+	if c.tsig != nil {
+		var ok bool
+		reqMAC, ok = RequestTSIGMAC(updateMsg)
+		if !ok || reqMAC == "" {
+			return nil, fmt.Errorf("updatecore: TSIG configured on coordinator, but outgoing UPDATE has no TSIG MAC")
+		}
+	}
+
+	// Snapshot wire bytes before Exchange: codeberg.org/miekg/dns v0.6.82's ExchangeWithConn
+	// aliases r.Data = m.Data and reads the reply into that backing slice, which would corrupt
+	// updateMsg.Data before a TCP retry if UDP fails or returns an unverified packet.
+	if len(updateMsg.Data) == 0 {
+		if err := updateMsg.Pack(); err != nil {
+			return nil, fmt.Errorf("pack upstream UPDATE: %w", err)
+		}
+	}
+	wire := bytes.Clone(updateMsg.Data)
+	exchange := func(network string) (*dns.Msg, error) {
+		m := updateMsg.Copy()
+		m.Data = bytes.Clone(wire)
+		m.Pseudo = append([]dns.RR(nil), updateMsg.Pseudo...)
+		resp, exchErr := dns.Exchange(ctx, m, network, soaServer)
+		if exchErr != nil {
+			return nil, exchErr
+		}
+		if network == "udp" && resp != nil && resp.Truncated {
+			return nil, fmt.Errorf("truncated UDP UPDATE response (TC=1)")
+		}
+		if c.tsig != nil {
+			if err := c.tsig.VerifyResponse(resp, reqMAC); err != nil {
+				return nil, err
+			}
+		}
+		return resp, nil
+	}
+
+	resp, udpErr := exchange("udp")
 	if udpErr == nil {
 		c.logger.Debugf("Authoritative UPDATE over UDP succeeded: server=%s rcode=%d", soaServer, resp.Rcode)
 		c.logAppliedChanges(updateMsg, resp, soaServer)
 		return resp, nil
 	}
+	// Only skip TCP fallback when the UDP TSIG rejection itself carries a verified HMAC
+	// bound to reqMAC (e.g. an authenticated BADTIME response). RFC 8945 S5.3.2 BADKEY and
+	// BADSIG replies are unsigned over UDP, so retrying once over TCP prevents a blind UDP
+	// packet spoofer from aborting legitimate upstream updates while still surfacing genuine
+	// server BADKEY/BADSIG rejections over TCP cleanly.
+	var tsigAuthErr *TSIGAuthError
+	if errors.As(udpErr, &tsigAuthErr) && tsigAuthErr.Authenticated {
+		return nil, fmt.Errorf("authoritative update rejected by SOA master %s: %w", soaServer, udpErr)
+	}
 
 	c.logger.Debugf("Authoritative UPDATE over UDP failed: server=%s err=%v; retrying TCP", soaServer, udpErr)
-	resp, tcpErr := dns.Exchange(ctx, updateMsg, "tcp", soaServer)
+	resp, tcpErr := exchange("tcp")
 	if tcpErr == nil {
 		c.logger.Debugf("Authoritative UPDATE over TCP succeeded: server=%s rcode=%d", soaServer, resp.Rcode)
 		c.logAppliedChanges(updateMsg, resp, soaServer)
 		return resp, nil
+	}
+	if errors.As(tcpErr, &tsigAuthErr) {
+		return nil, fmt.Errorf("authoritative update rejected by SOA master %s: %w", soaServer, tcpErr)
 	}
 
 	return nil, fmt.Errorf("authoritative update failed to SOA master %s (udp: %v, tcp: %v)", soaServer, udpErr, tcpErr)
