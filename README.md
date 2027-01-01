@@ -61,7 +61,7 @@ make build-client
 
 ## 💾 Install
 
-[TODO]
+For the container image, see [docs/container.md](docs/container.md).
 
 ## 📜 Logging
 

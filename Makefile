@@ -13,7 +13,7 @@ BUILD_DIR := ./bin/$(OS)
 RELEASE_DIR := ./bin/release
 CLIENT_KEYSTORE_DIR ?=
 
-.PHONY: all build build-all build-client build-client-all clean clean-binary deploy deploy-check deploy-rollback deps docs fmt lint promote release run-server test-unit test-register test-update test-update-local test-srp test-agent test-mdnsresponder-interop vet web
+.PHONY: all build build-all build-client build-client-all clean clean-binary deploy deploy-check deploy-rollback deps docs fmt lint promote release run-server test-unit test-register test-update test-update-local test-srp test-agent test-mdnsresponder-interop vet web image image-test
 
 all: build build-client test
 
@@ -228,3 +228,12 @@ deploy-check:
 
 deploy-rollback:
 	cd deploy/ansible && ansible-playbook rollback.yml -e registrar_instance=$(INSTANCE) $(ARGS)
+
+DOCKER ?= docker
+IMAGE ?= sig0lease:dev
+
+image:
+	$(DOCKER) build --build-arg VERSION=$(VERSION) --build-arg REVISION=$$(git rev-parse HEAD) -t $(IMAGE) .
+
+image-test:
+	DOCKER=$(DOCKER) IMAGE=$(IMAGE) tests/test_image.sh
